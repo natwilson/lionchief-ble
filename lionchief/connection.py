@@ -3,143 +3,227 @@ Copyright (c) Jordan Maxwell, All Rights Reserved.
 See LICENSE file in the project root for full license information.
 """
 
+from __future__ import annotations
+
 import asyncio
 import logging
-from bleak import BleakScanner, BleakClient
+from collections.abc import Callable, Iterable
 
-from lionchief.protocol import *
-from lionchief.motor import LionChiefMotorController
-from lionchief.sound import LionChiefSoundController
+from bleak import BleakScanner
+from bleak.backends.device import BLEDevice
+from bleak.backends.scanner import AdvertisementData
+from bleak.exc import BleakError
+from bleak_retry_connector import (
+    BleakClientWithServiceCache,
+    establish_connection,
+)
+
 from lionchief.lighting import LionChiefLightingController
+from lionchief.motor import LionChiefMotorController
+from lionchief.protocol import (
+    LIONCHIEF_SERVICE_UUID,
+    LIONCHIEF_WRITE_CHARACTERISTIC_UUID,
+    build_frame,
+)
+from lionchief.sound import LionChiefSoundController
+
+_LOGGER = logging.getLogger(__name__)
+
+DEFAULT_CONNECT_ATTEMPTS = 3
+
 
 class LionChiefConnection(object):
     """
     Represents a connection to a LionChief train.
+
+    The caller supplies the :class:`~bleak.backends.device.BLEDevice` (from
+    Home Assistant's bluetooth integration, an ESPHome proxy, or
+    :func:`discover_trains`); this class never scans by itself.
     """
 
-    LionChiefServiceId = 'e20a39f4-73f5-4bc4-a12f-17d1ad07a961'
+    LionChiefServiceId = LIONCHIEF_SERVICE_UUID
 
-    def __init__(self, profile: str, manufacturer_data):
+    def __init__(
+        self,
+        ble_device: BLEDevice,
+        advertisement_data: AdvertisementData | None = None,
+        *,
+        disconnected_callback: Callable[[LionChiefConnection], None] | None = None,
+        max_attempts: int = DEFAULT_CONNECT_ATTEMPTS,
+    ) -> None:
         """
         Initialize a LionChiefConnection object.
 
         Args:
-            profile (str): The BLE profile of the train.
-            manufacturer_data: The manufacturer data of the train.
+            ble_device (BLEDevice): The train's BLE device.
+            advertisement_data (AdvertisementData): Optional latest advertisement.
+            disconnected_callback: Called with this connection when the link drops.
+            max_attempts (int): Connection attempts passed to bleak-retry-connector.
         """
-        
-        self.profile = profile
-        self.train = None
-        self.manufacturer_data = manufacturer_data
+
+        self._ble_device = ble_device
+        self._advertisement_data = advertisement_data
+        self._disconnected_callback = disconnected_callback
+        self._max_attempts = max_attempts
+        self._client: BleakClientWithServiceCache | None = None
+        self._connect_lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
 
         self.motor = LionChiefMotorController(self)
         self.sound = LionChiefSoundController(self)
         self.lighting = LionChiefLightingController(self)
 
-    async def connect(self, silent: bool = False) -> None:
+    @property
+    def ble_device(self) -> BLEDevice:
+        return self._ble_device
+
+    @property
+    def address(self) -> str:
+        return self._ble_device.address
+
+    @property
+    def name(self) -> str:
+        return self._ble_device.name or self._ble_device.address
+
+    @property
+    def manufacturer_data(self) -> dict[int, bytes]:
+        if self._advertisement_data is None:
+            return {}
+        return dict(self._advertisement_data.manufacturer_data)
+
+    @property
+    def client(self) -> BleakClientWithServiceCache | None:
+        return self._client
+
+    # Upstream exposed the BleakClient as ``train``.
+    train = client
+
+    @property
+    def is_connected(self) -> bool:
+        return self._client is not None and self._client.is_connected
+
+    def set_ble_device(
+        self,
+        ble_device: BLEDevice,
+        advertisement_data: AdvertisementData | None = None,
+    ) -> None:
         """
-        Connect to the LionChief train using BLE.
+        Update the BLE device, e.g. when Home Assistant reports the train via a
+        different adapter or proxy. Takes effect on the next connect.
         """
 
-        timeout = 0.0
-        self.train = BleakClient(self.profile)
-        await self.train.connect()
+        self._ble_device = ble_device
+        if advertisement_data is not None:
+            self._advertisement_data = advertisement_data
 
-    async def disconnect(self, silent: bool = False) -> None:
+    async def connect(self) -> None:
         """
-        Disconnect from the train.
+        Connect to the train with bleak-retry-connector. No-op if already connected.
         """
 
-        if not self.train.is_connected:
+        async with self._connect_lock:
+            if self.is_connected:
+                return
+
+            _LOGGER.debug("Connecting to %s (%s)", self.name, self.address)
+            self._client = await establish_connection(
+                BleakClientWithServiceCache,
+                self._ble_device,
+                self.name,
+                disconnected_callback=self._on_disconnected,
+                max_attempts=self._max_attempts,
+                ble_device_callback=lambda: self._ble_device,
+            )
+            _LOGGER.debug("Connected to %s", self.name)
+
+    async def disconnect(self) -> None:
+        """
+        Disconnect from the train. Sends nothing to the train first.
+        """
+
+        async with self._connect_lock:
+            client, self._client = self._client, None
+            if client is not None and client.is_connected:
+                _LOGGER.debug("Disconnecting from %s", self.name)
+                await client.disconnect()
+
+    def _on_disconnected(self, client: BleakClientWithServiceCache) -> None:
+        if client is not self._client:
             return
+        _LOGGER.debug("%s disconnected", self.name)
+        self._client = None
+        if self._disconnected_callback is not None:
+            self._disconnected_callback(self)
 
-        logging.info("Disconnecting from train...")
-        await self.send_train_command(LionChiefBluetoothCommands.Disconnect, [0, 0])
-        await self.train.disconnect()
-
-    async def send_train_command(self, command_id: int, values: list = []) -> None:
+    async def send_train_command(
+        self, command_id: int, values: Iterable[int] | None = None
+    ) -> None:
         """
-        Send a command to the train.
+        Send a command to the train, connecting first if needed. If the write
+        fails, reconnects and retries once.
 
         Args:
             command_id (int): The ID of the command.
-            values (list): The values to be sent along with the command.
+            values (iterable of int): The values sent with the command. Not modified.
         """
-        values.insert(0, command_id)
 
-        checksum = 256
-        for v in values:
-            checksum -= v
+        frame = build_frame(command_id, values)
 
-        while checksum < 0:
-            checksum += 256
+        async with self._write_lock:
+            for attempt in (1, 2):
+                await self.connect()
+                _LOGGER.debug("Sending command to %s: %s", self.name, frame.hex())
+                try:
+                    client = self._client
+                    if client is None:
+                        raise BleakError(f"{self.name} disconnected before write")
+                    await client.write_gatt_char(
+                        LIONCHIEF_WRITE_CHARACTERISTIC_UUID, frame
+                    )
+                    return
+                except BleakError:
+                    if attempt == 2:
+                        raise
+                    _LOGGER.debug("Write to %s failed; reconnecting", self.name, exc_info=True)
+                    await self.disconnect()
 
-        values.insert(0, 0)
-        values.append(checksum)
 
-        command = bytes(values)
-        logging.debug('Sending command: %s' % command.hex())
-        await self.train.write_gatt_char(LionChiefBluetoothCharacteristics.LionChiefWriteCharacteristic, command)
+def is_lionchief(advertisement_data: AdvertisementData) -> bool:
+    """Return True if an advertisement includes the LionChief service UUID."""
+    return LIONCHIEF_SERVICE_UUID in (u.lower() for u in advertisement_data.service_uuids)
 
-async def discover_trains(retry: bool = False) -> list:
+
+async def discover_trains(timeout: float = 10.0) -> list[LionChiefConnection]:
     """
-    Scans for nearby Bluetooth devices with the LionChief service id and returns if found. If retry is True, the function will
-    converted to a DroidConnection and added to a list to return. If retry is False, the function will out after a set
-    period of time and return without discovering any trains.
+    Scan for nearby trains advertising the LionChief service.
+
+    For standalone scripts; Home Assistant integrations should pass in the
+    BLEDevice from HA's bluetooth integration instead.
 
     Args:
-        retry (bool): whether or not to continue scanning until a device is found or the function is interrupted
+        timeout (float): Seconds to scan.
 
     Returns:
-        a list of LionChiefConnection objects representing the discovered train Bluetooth devices if any. Otherwise an empty list
+        A LionChiefConnection (not yet connected) for each train found.
     """
 
-    async with BleakScanner() as scanner:      
-        await scanner.start()
+    found = await BleakScanner.discover(
+        timeout=timeout, return_adv=True, service_uuids=[LIONCHIEF_SERVICE_UUID]
+    )
+    trains = [
+        LionChiefConnection(device, adv)
+        for device, adv in found.values()
+        if is_lionchief(adv)
+    ]
+    for train in trains:
+        _LOGGER.info("Train discovered: %s (%s)", train.name, train.address)
+    return trains
 
-        train_connections = []
-        trains = []
 
-        while True:
-            possible_trains = scanner.discovered_devices_and_advertisement_data
-            if len(possible_trains) == 0:
-                await asyncio.sleep(5)
-                continue
-
-            for possible_train_address in possible_trains:
-                ble_device, advertising_data = possible_trains[possible_train_address]
-                if LionChiefConnection.LionChiefServiceId in advertising_data.service_uuids:
-                    trains.append((ble_device, advertising_data.manufacturer_data))
-                    
-            if len(trains) == 0:
-                if not retry:
-                    logging.error("Train discovery failed. Retrying...")
-                    await asyncio.sleep(5)
-                    continue
-                else:
-                    logging.warning("Train discovery failed. Retrying...")
-                    await asyncio.sleep(5)
-                    continue
-            else:
-                for discovered_train in trains:
-                    logging.info(f"Train successfully discovered: [ {discovered_train[0]} ]")
-                    train_connections.append(LionChiefConnection(*discovered_train))
-                break
-    
-    return train_connections
-
-async def discover_train(retry: bool = False) -> LionChiefConnection:
+async def discover_train(timeout: float = 10.0) -> LionChiefConnection | None:
     """
-    Scans for nearby Bluetooth devices with the LionChief service id and returns if found. If retry is True, the function will
-    continue scanning until it finds a device or is interrupted. If retry is False, the function will time out after a
-    set period of time and return without discovering a device.
-
-    Args:
-        retry (bool): whether or not to continue scanning until a device is found or the function is interrupted
-
-    Returns:
-        a LionChiefConnection object representing the discovered train Bluetooth device if any. Otherwise None
+    Scan for trains and return the first one found, or None.
     """
 
-    discovered_trains = await discover_trains(retry)
-    return None if len(discovered_trains) == 0 else discovered_trains[0]
+    trains = await discover_trains(timeout)
+    return trains[0] if trains else None

@@ -30,6 +30,19 @@ class LionChiefSoundController(object):
 
         self.train = train
 
+    async def set_master_volume(self, volume: int) -> None:
+        """
+        Set the train's master volume.
+
+        Args:
+            volume (int): The volume, 0 (mute) to 7.
+        """
+
+        if not 0 <= volume <= MAX_MASTER_VOLUME:
+            raise ValueError(f"Master volume must be between 0 and {MAX_MASTER_VOLUME}, got {volume}")
+
+        await self.train.send_train_command(LionChiefBluetoothCommands.SetMasterVolume, [volume])
+
     async def set_steam_volume(self, volume: int) -> None:
         """
         Set the steam volume of the train.
@@ -40,7 +53,7 @@ class LionChiefSoundController(object):
 
         volumes = [0xfe, 0xff, 0, 1, 2]
         if volume < 0 or volume >= len(volumes):
-            raise ValueError("Steam volume must be between 0 and %s" % volume)
+            raise ValueError("Steam volume must be between 0 and %s" % (len(volumes) - 1))
 
         await self.train.send_train_command(LionChiefBluetoothCommands.SetSteamVolume, [volumes[volume]])
 
@@ -74,7 +87,7 @@ class LionChiefSoundController(object):
 
         pitches = [0xfe, 0xff, 0, 1, 2]
         if pitch < 0 or pitch >= len(pitches):
-            raise ValueError("Horn pitch must be between 0 and %s" % pitch)
+            raise ValueError("Horn pitch must be between 0 and %s" % (len(pitches) - 1))
 
         await self.train.send_train_command(LionChiefBluetoothCommands.SetEffectVolume, [LionChiefAudioDevices.Horn, 0x0e, pitches[pitch]])
 
@@ -88,7 +101,7 @@ class LionChiefSoundController(object):
 
         pitches = [0xfe, 0xff, 0, 1, 2]
         if pitch < 0 or pitch >= len(pitches):
-            raise ValueError("Bell pitch must be between 0 and %s" % pitch)
+            raise ValueError("Bell pitch must be between 0 and %s" % (len(pitches) - 1))
 
         await self.train.send_train_command(LionChiefBluetoothCommands.SetEffectVolume, [LionChiefAudioDevices.Bell, 0x0e, pitches[pitch]])
 
@@ -102,7 +115,7 @@ class LionChiefSoundController(object):
 
         volumes = [0xfe, 0xff, 0, 1, 2]
         if volume < 0 or volume >= len(volumes):
-            raise ValueError("Voice volume must be between 0 and %s" % volume)
+            raise ValueError("Voice volume must be between 0 and %s" % (len(volumes) - 1))
 
         await self.train.send_train_command(LionChiefBluetoothCommands.SetEffectVolume, [LionChiefAudioDevices.Speech, 0x0e, volumes[volume]])
 
@@ -116,7 +129,7 @@ class LionChiefSoundController(object):
 
         volumes = [0xfe, 0xff, 0, 1, 2]
         if volume < 0 or volume >= len(volumes):
-            raise ValueError("Voice volume must be between 0 and %s" % volume)
+            raise ValueError("Engine volume must be between 0 and %s" % (len(volumes) - 1))
 
         await self.train.send_train_command(LionChiefBluetoothCommands.SetEffectVolume, [LionChiefAudioDevices.Engine, 0x0e, volumes[volume]])
 
