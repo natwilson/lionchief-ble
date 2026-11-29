@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lionchief-ble"
-version = "2.0.0"
+version = "2.0.1"
 description = "Control Lionel LionChief Bluetooth locomotives (async, bleak)"
 readme = "README.md"
 license = "MIT"
