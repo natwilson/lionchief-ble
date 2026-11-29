@@ -45,3 +45,7 @@ class LionChiefMotorController(object):
             LionChiefBluetoothCommands.SetMovementDirection,
             [Direction.Forward if forward else Direction.Reverse],
         )
+
+    async def stop(self) -> None:
+        """Set speed to 0."""
+        await self.set_speed(0)

@@ -13,7 +13,7 @@ from lionchief.protocol import build_frame, checksum
         (0x48, [0x01], "004801b7"),  # horn on
         (0x47, [0x00], "004700b9"),  # bell off
         (0x51, [0x01], "005101ae"),  # lights on
-        (0x4B, [0x07], "004b07ae"),  # master volume 7
+        (0x4C, [0x07], "004c07ad"),  # master volume 7
     ],
 )
 def test_known_frames(command, values, expected):
@@ -56,3 +56,28 @@ def test_values_not_mutated():
 def test_rejects_non_byte_values(bad):
     with pytest.raises(ValueError):
         build_frame(0x45, [bad])
+
+
+def test_parse_status_frame_seen_on_real_engine():
+    from lionchief.protocol import TrainStatus, parse_notification
+
+    status = parse_notification(bytes.fromhex("008102000100cc0d"))
+    assert status == TrainStatus(speed=0, forward=True, raw=bytes.fromhex("008102000100cc0d"))
+    assert parse_notification(bytes.fromhex("0081020602")).forward is False
+
+
+@pytest.mark.parametrize(
+    ("data", "command", "values"),
+    [("004602", 0x46, (2,)), ("00440400", 0x44, (4, 0)), ("004d0100", 0x4D, (1, 0)), ("004500", 0x45, (0,))],
+)
+def test_parse_command_echoes_seen_on_real_engine(data, command, values):
+    from lionchief.protocol import CommandEcho, parse_notification
+
+    assert parse_notification(bytes.fromhex(data)) == CommandEcho(command, values)
+
+
+@pytest.mark.parametrize("data", ["", "00", "0181", "008102"])
+def test_parse_ignores_unknown(data):
+    from lionchief.protocol import parse_notification
+
+    assert parse_notification(bytes.fromhex(data)) is None

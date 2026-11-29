@@ -17,6 +17,7 @@ def make_client():
     client = MagicMock()
     client.is_connected = True
     client.write_gatt_char = AsyncMock()
+    client.start_notify = AsyncMock()
     client.disconnect = AsyncMock()
     return client
 
@@ -74,8 +75,56 @@ async def test_commands_write_expected_frames(establish):
         "005101ae",
         "004801b7",
         "004700b9",
-        "004b07ae",
+        "004c07ad",
     ]
+
+
+async def test_sound_commands(establish):
+    from lionchief import Announcement, SoundSource
+
+    conn = LionChiefConnection(make_device())
+    await conn.sound.set_engine_volume(0)
+    await conn.sound.set_horn_volume(1)
+    await conn.sound.set_bell_volume(7)
+    await conn.sound.set_speech_volume(5)
+    await conn.sound.play_announcement(Announcement.READY_TO_ROLL)
+    await conn.sound.play_announcement()
+    await conn.motor.stop()
+    with pytest.raises(ValueError):
+        await conn.sound.set_sound_volume(SoundSource.HORN, 8)
+    # Values as sent to the real engine (before the checksum byte).
+    assert [f[:-2] for f in frames(conn.client)] == [
+        "00440400", "00440101", "00440207", "00440305", "004d0100", "004d0000", "004500",
+    ]
+
+
+async def test_notifications_are_decoded_and_forwarded(establish):
+    from lionchief import CommandEcho, TrainStatus
+    from lionchief.protocol import LIONCHIEF_NOTIFY_CHARACTERISTIC_UUID
+
+    received = []
+    conn = LionChiefConnection(make_device(), notification_callback=received.append)
+    await conn.connect()
+    client = conn.client
+    uuid, handler = client.start_notify.await_args.args
+    assert uuid == LIONCHIEF_NOTIFY_CHARACTERISTIC_UUID
+
+    handler(None, bytearray.fromhex("008102060200cc0d"))
+    handler(None, bytearray.fromhex("005101"))
+    handler(None, bytearray.fromhex("ff"))
+    assert received == [
+        TrainStatus(6, False, bytes.fromhex("008102060200cc0d")),
+        CommandEcho(0x51, (1,)),
+    ]
+
+
+async def test_notify_failure_does_not_block_commands(establish):
+    client = make_client()
+    client.start_notify.side_effect = BleakError("no notify")
+    establish.side_effect = [client]
+    conn = LionChiefConnection(make_device())
+    await conn.lighting.set_lights(True)
+    assert frames(client) == ["005101ae"]
 
 
 async def test_send_does_not_mutate_values_and_default_is_fresh(establish):

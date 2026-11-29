@@ -21,9 +21,13 @@ from bleak_retry_connector import (
 from lionchief.lighting import LionChiefLightingController
 from lionchief.motor import LionChiefMotorController
 from lionchief.protocol import (
+    LIONCHIEF_NOTIFY_CHARACTERISTIC_UUID,
     LIONCHIEF_SERVICE_UUID,
     LIONCHIEF_WRITE_CHARACTERISTIC_UUID,
+    CommandEcho,
+    TrainStatus,
     build_frame,
+    parse_notification,
 )
 from lionchief.sound import LionChiefSoundController
 
@@ -49,6 +53,7 @@ class LionChiefConnection(object):
         advertisement_data: AdvertisementData | None = None,
         *,
         disconnected_callback: Callable[[LionChiefConnection], None] | None = None,
+        notification_callback: Callable[[TrainStatus | CommandEcho], None] | None = None,
         max_attempts: int = DEFAULT_CONNECT_ATTEMPTS,
     ) -> None:
         """
@@ -58,12 +63,15 @@ class LionChiefConnection(object):
             ble_device (BLEDevice): The train's BLE device.
             advertisement_data (AdvertisementData): Optional latest advertisement.
             disconnected_callback: Called with this connection when the link drops.
+            notification_callback: Called with each decoded notification: a
+                TrainStatus, or a CommandEcho for every frame the engine received.
             max_attempts (int): Connection attempts passed to bleak-retry-connector.
         """
 
         self._ble_device = ble_device
         self._advertisement_data = advertisement_data
         self._disconnected_callback = disconnected_callback
+        self._notification_callback = notification_callback
         self._max_attempts = max_attempts
         self._client: BleakClientWithServiceCache | None = None
         self._connect_lock = asyncio.Lock()
@@ -135,6 +143,19 @@ class LionChiefConnection(object):
                 ble_device_callback=lambda: self._ble_device,
             )
             _LOGGER.debug("Connected to %s", self.name)
+            try:
+                await self._client.start_notify(
+                    LIONCHIEF_NOTIFY_CHARACTERISTIC_UUID, self._on_notification
+                )
+            except BleakError:
+                # Commands still work without notifications.
+                _LOGGER.debug("Could not subscribe to %s notifications", self.name, exc_info=True)
+
+    def _on_notification(self, _sender: object, data: bytearray) -> None:
+        _LOGGER.debug("Notification from %s: %s", self.name, bytes(data).hex())
+        parsed = parse_notification(data)
+        if parsed is not None and self._notification_callback is not None:
+            self._notification_callback(parsed)
 
     async def disconnect(self) -> None:
         """

@@ -3,17 +3,28 @@ Copyright (c) Jordan Maxwell, All Rights Reserved.
 See LICENSE file in the project root for full license information.
 """
 
-from lionchief.protocol import *
+from lionchief.protocol import (
+    MAX_MASTER_VOLUME,
+    MAX_SOUND_VOLUME,
+    Announcement,
+    LionChiefBluetoothCommands,
+    SoundSource,
+)
+
 
 class LionChiefAudioDevices(object):
-    """
-    Class representing the audio devices used in the LionChief protocol.
-    """
+    """Upstream name for :class:`~lionchief.protocol.SoundSource`."""
 
-    Horn = 0x01
-    Bell = 0x02
-    Speech = 0x03
-    Engine = 0x04
+    Horn = SoundSource.HORN
+    Bell = SoundSource.BELL
+    Speech = SoundSource.SPEECH
+    Engine = SoundSource.ENGINE
+
+
+def _check_volume(name: str, volume: int, maximum: int) -> None:
+    if not 0 <= volume <= maximum:
+        raise ValueError(f"{name} must be between 0 and {maximum}, got {volume}")
+
 
 class LionChiefSoundController(object):
     """
@@ -38,28 +49,39 @@ class LionChiefSoundController(object):
             volume (int): The volume, 0 (mute) to 7.
         """
 
-        if not 0 <= volume <= MAX_MASTER_VOLUME:
-            raise ValueError(f"Master volume must be between 0 and {MAX_MASTER_VOLUME}, got {volume}")
-
+        _check_volume("Master volume", volume, MAX_MASTER_VOLUME)
         await self.train.send_train_command(LionChiefBluetoothCommands.SetMasterVolume, [volume])
 
-    async def set_steam_volume(self, volume: int) -> None:
+    async def set_sound_volume(self, source: SoundSource, volume: int) -> None:
         """
-        Set the steam volume of the train.
+        Set the volume of one sound source.
 
         Args:
-            volume (int): The volume of the steam (0 to 4).
+            source (SoundSource): Horn, bell, speech or engine.
+            volume (int): The volume, 0 (off) to 7.
         """
 
-        volumes = [0xfe, 0xff, 0, 1, 2]
-        if volume < 0 or volume >= len(volumes):
-            raise ValueError("Steam volume must be between 0 and %s" % (len(volumes) - 1))
+        _check_volume(f"{SoundSource(source).name.title()} volume", volume, MAX_SOUND_VOLUME)
+        await self.train.send_train_command(
+            LionChiefBluetoothCommands.SetSoundVolume, [SoundSource(source), volume]
+        )
 
-        await self.train.send_train_command(LionChiefBluetoothCommands.SetSteamVolume, [volumes[volume]])
+    async def set_horn_volume(self, volume: int) -> None:
+        await self.set_sound_volume(SoundSource.HORN, volume)
+
+    async def set_bell_volume(self, volume: int) -> None:
+        await self.set_sound_volume(SoundSource.BELL, volume)
+
+    async def set_speech_volume(self, volume: int) -> None:
+        await self.set_sound_volume(SoundSource.SPEECH, volume)
+
+    async def set_engine_volume(self, volume: int) -> None:
+        """Set the engine (idle rumble / chuff) volume; 0 silences it."""
+        await self.set_sound_volume(SoundSource.ENGINE, volume)
 
     async def set_horn(self, state: bool) -> None:
         """
-        Set the state of the train's horn.
+        Set the state of the train's horn. It sounds until turned off.
 
         Args:
             state (bool): The state of the horn (True for on, False for off).
@@ -69,7 +91,7 @@ class LionChiefSoundController(object):
 
     async def set_bell(self, state: bool) -> None:
         """
-        Set the state of the train's bell.
+        Set the state of the train's bell. It rings until turned off.
 
         Args:
             state (bool): The state of the bell (True for on, False for off).
@@ -77,65 +99,18 @@ class LionChiefSoundController(object):
 
         await self.train.send_train_command(LionChiefBluetoothCommands.SetBellState, [1 if state else 0])
 
-    async def set_horn_pitch(self, pitch: int) -> None:
+    async def play_announcement(self, announcement: Announcement = Announcement.RANDOM) -> None:
         """
-        Set the pitch of the train's horn.
+        Play a conductor announcement.
 
         Args:
-            pitch (int): The pitch of the horn (0 to 4).
+            announcement (Announcement): Which one; RANDOM by default.
         """
 
-        pitches = [0xfe, 0xff, 0, 1, 2]
-        if pitch < 0 or pitch >= len(pitches):
-            raise ValueError("Horn pitch must be between 0 and %s" % (len(pitches) - 1))
-
-        await self.train.send_train_command(LionChiefBluetoothCommands.SetEffectVolume, [LionChiefAudioDevices.Horn, 0x0e, pitches[pitch]])
-
-    async def set_bell_pitch(self, pitch: int) -> None:
-        """
-        Set the pitch of the train's bell.
-
-        Args:
-            pitch (int): The pitch of the bell (0 to 4).
-        """
-
-        pitches = [0xfe, 0xff, 0, 1, 2]
-        if pitch < 0 or pitch >= len(pitches):
-            raise ValueError("Bell pitch must be between 0 and %s" % (len(pitches) - 1))
-
-        await self.train.send_train_command(LionChiefBluetoothCommands.SetEffectVolume, [LionChiefAudioDevices.Bell, 0x0e, pitches[pitch]])
-
-    async def set_voice_line_volume(self, volume: int) -> None:
-        """
-        Set the volume of the train's voice lines.
-
-        Args:
-            volume (int): The volume of the voice lines (0 to 4).
-        """
-
-        volumes = [0xfe, 0xff, 0, 1, 2]
-        if volume < 0 or volume >= len(volumes):
-            raise ValueError("Voice volume must be between 0 and %s" % (len(volumes) - 1))
-
-        await self.train.send_train_command(LionChiefBluetoothCommands.SetEffectVolume, [LionChiefAudioDevices.Speech, 0x0e, volumes[volume]])
-
-    async def set_engine_volume(self, volume: int) -> None:
-        """
-        Set the volume of the train's engine.
-
-        Args:
-            volume (int): The volume of the engine (0 to 4).
-        """
-
-        volumes = [0xfe, 0xff, 0, 1, 2]
-        if volume < 0 or volume >= len(volumes):
-            raise ValueError("Engine volume must be between 0 and %s" % (len(volumes) - 1))
-
-        await self.train.send_train_command(LionChiefBluetoothCommands.SetEffectVolume, [LionChiefAudioDevices.Engine, 0x0e, volumes[volume]])
+        await self.train.send_train_command(
+            LionChiefBluetoothCommands.PlayAnnouncement, [Announcement(announcement), 0]
+        )
 
     async def play_voice_line(self) -> None:
-        """
-        Play a voice line on the train.
-        """
-
-        await self.train.send_train_command(LionChiefBluetoothCommands.PlayVoiceLine, [0, 0])
+        """Upstream name: play a random announcement."""
+        await self.play_announcement(Announcement.RANDOM)
