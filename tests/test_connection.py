@@ -99,7 +99,7 @@ async def test_sound_commands(establish):
 
 
 async def test_notifications_are_decoded_and_forwarded(establish):
-    from lionchief import CommandEcho, TrainStatus
+    from lionchief import TrainStatus
     from lionchief.protocol import LIONCHIEF_NOTIFY_CHARACTERISTIC_UUID
 
     received = []
@@ -114,7 +114,6 @@ async def test_notifications_are_decoded_and_forwarded(establish):
     handler(None, bytearray.fromhex("ff"))
     assert received == [
         TrainStatus(6, False, bytes.fromhex("008102060200cc0d")),
-        CommandEcho(0x51, (1,)),
     ]
 
 

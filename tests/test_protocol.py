@@ -66,17 +66,7 @@ def test_parse_status_frame_seen_on_real_engine():
     assert parse_notification(bytes.fromhex("0081020602")).forward is False
 
 
-@pytest.mark.parametrize(
-    ("data", "command", "values"),
-    [("004602", 0x46, (2,)), ("00440400", 0x44, (4, 0)), ("004d0100", 0x4D, (1, 0)), ("004500", 0x45, (0,))],
-)
-def test_parse_command_echoes_seen_on_real_engine(data, command, values):
-    from lionchief.protocol import CommandEcho, parse_notification
-
-    assert parse_notification(bytes.fromhex(data)) == CommandEcho(command, values)
-
-
-@pytest.mark.parametrize("data", ["", "00", "0181", "008102"])
+@pytest.mark.parametrize("data", ["", "00", "0181", "008102", "005101", "004602"])
 def test_parse_ignores_unknown(data):
     from lionchief.protocol import parse_notification
 

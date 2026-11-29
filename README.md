@@ -20,8 +20,9 @@ Based on [thetestgame/pyLionChief](https://github.com/thetestgame/pyLionChief)
   called it steam volume), per-sound volume is `0x44 <source> <0-7>`.
 - Per-sound volumes (horn, bell, speech, engine), all seven announcements,
   and `motor.stop()`.
-- Subscribes to the engine's notifications and decodes the status frame
-  (speed, direction) and the echo the engine sends for every command.
+- Subscribes to the engine's notifications and decodes its status frame
+  (speed, direction). The engine doesn't acknowledge commands, so a write
+  that succeeds doesn't prove the engine acted on it.
 - Speed (0–31) and volumes (0–7) are range-checked.
 - Dependencies declared in `pyproject.toml`; tests under `tests/`.
 
@@ -63,7 +64,7 @@ Outside Home Assistant, `await discover_train(timeout=10)` scans and returns a
 | Service | `e20a39f4-73f5-4bc4-a12f-17d1ad07a961` |
 | Write characteristic | `08590f7e-db05-467e-8757-72f6faeb13d4` |
 | Notify characteristic | `08590f7e-db05-467e-8757-72f6faeb14d3` |
-| Frame | `00 <cmd> <values...> <checksum>`, checksum = `(-(cmd + sum(values))) & 0xFF`. Frames without the checksum byte were also accepted by the test engine. |
+| Frame | `00 <cmd> <values...> <checksum>`, checksum = `(-(cmd + sum(values))) & 0xFF`. The test engine accepted frames both with and without the checksum byte. |
 
 Confirmed on an LC010A00 engine:
 
@@ -79,8 +80,9 @@ Confirmed on an LC010A00 engine:
 | Announcement | `4d` | `00` random, `01` Ready to Roll, `02` Hey There, `03` Squeaky, `04` Water and Fire, `05` Fastest Freight, `06` Penna Flyer; then `00` |
 | Lights | `51` | `01` on / `00` off |
 
-Notifications: the engine echoes each frame it receives (`00 <cmd> <values>`)
-and sends status frames `00 81 02 <speed> <direction> ...`.
+Notifications: the engine sends status frames `00 81 02 <speed> <direction> ...`
+(seen once, while connected and stopped: `00 81 02 00 01 00 cc 0d`). It
+does not echo or acknowledge commands.
 
 See also [Property404/lionchief-controller](https://github.com/Property404/lionchief-controller).
 

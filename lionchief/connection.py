@@ -24,7 +24,6 @@ from lionchief.protocol import (
     LIONCHIEF_NOTIFY_CHARACTERISTIC_UUID,
     LIONCHIEF_SERVICE_UUID,
     LIONCHIEF_WRITE_CHARACTERISTIC_UUID,
-    CommandEcho,
     TrainStatus,
     build_frame,
     parse_notification,
@@ -53,7 +52,7 @@ class LionChiefConnection(object):
         advertisement_data: AdvertisementData | None = None,
         *,
         disconnected_callback: Callable[[LionChiefConnection], None] | None = None,
-        notification_callback: Callable[[TrainStatus | CommandEcho], None] | None = None,
+        notification_callback: Callable[[TrainStatus], None] | None = None,
         max_attempts: int = DEFAULT_CONNECT_ATTEMPTS,
     ) -> None:
         """
@@ -63,8 +62,8 @@ class LionChiefConnection(object):
             ble_device (BLEDevice): The train's BLE device.
             advertisement_data (AdvertisementData): Optional latest advertisement.
             disconnected_callback: Called with this connection when the link drops.
-            notification_callback: Called with each decoded notification: a
-                TrainStatus, or a CommandEcho for every frame the engine received.
+            notification_callback: Called with each TrainStatus the engine
+                sends. The engine does not acknowledge commands.
             max_attempts (int): Connection attempts passed to bleak-retry-connector.
         """
 

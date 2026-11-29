@@ -104,22 +104,17 @@ class TrainStatus:
     raw: bytes
 
 
-@dataclass(frozen=True)
-class CommandEcho:
-    """The engine echoes each frame it receives: ``00 <cmd> <values...>``."""
+def parse_notification(data: bytes) -> TrainStatus | None:
+    """
+    Decode one notification from the notify characteristic, or None.
 
-    command_id: int
-    values: tuple[int, ...]
-
-
-def parse_notification(data: bytes) -> TrainStatus | CommandEcho | None:
-    """Decode one notification from the notify characteristic, or None."""
+    The engine does not acknowledge or echo commands; the only notification
+    seen so far is the status frame.
+    """
 
     data = bytes(data)
     if len(data) >= 5 and data[:3] == b"\x00\x81\x02":
         return TrainStatus(speed=data[3], forward=data[4] == Direction.Forward, raw=data)
-    if len(data) >= 2 and data[0] == 0x00 and data[1] != 0x81:
-        return CommandEcho(command_id=data[1], values=tuple(data[2:]))
     return None
 
 
